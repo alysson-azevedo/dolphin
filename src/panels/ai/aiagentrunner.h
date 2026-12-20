@@ -9,14 +9,21 @@
 
 #include "aiagentadapter.h"
 #include "aiagenttypes.h"
+#include "aicontactsheetgenerator.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
+#include <QFutureWatcher>
 #include <QList>
 #include <QMetaType>
 #include <QObject>
 #include <QProcess>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTimer>
+
+#include <atomic>
+#include <memory>
 
 Q_DECLARE_METATYPE(AiSearchResult)
 
@@ -49,6 +56,12 @@ public:
      */
     void setTimeoutMs(int timeoutMs);
     int timeoutMs() const;
+
+    /**
+     * @brief Enables or disables automatic photo contact sheet pre-generation (default: true).
+     */
+    void setContactSheetsEnabled(bool enabled);
+    bool contactSheetsEnabled() const;
 
     /**
      * @brief Starts an asynchronous AI search using the given adapter and request.
@@ -88,6 +101,7 @@ Q_SIGNALS:
     void cancelled();
 
 private Q_SLOTS:
+    void onContactSheetsReady();
     void onProcessStarted();
     void onReadyReadStandardOutput();
     void onReadyReadStandardError();
@@ -97,13 +111,33 @@ private Q_SLOTS:
     void onKillTimeout();
 
 private:
+    void launchProcess();
+    void applyContactSheetResultToActiveRequest(const AiContactSheetGenerator::Result &result);
+    bool matchesContactSheetCache(const AiSearchRequest &request) const;
+    void clearContactSheetCache();
     void processStdoutLine(const QByteArray &line);
     void cleanupRun();
     QString buildErrorDetails(int exitCode, QProcess::ExitStatus exitStatus, const QString &stderrText, const QByteArray &rawStdout) const;
 
     QProcess *m_process = nullptr;
+    QFutureWatcher<AiContactSheetGenerator::Result> m_contactSheetWatcher;
+    std::shared_ptr<std::atomic<bool>> m_contactSheetCancelFlag;
+    std::unique_ptr<QTemporaryDir> m_pendingContactSheetTempDir;
+    bool m_generatingContactSheets = false;
+
+    // Session-scoped contact sheet cache (reused across multi-turn refinements)
+    bool m_contactSheetsEnabled = true;
+    bool m_hasContactSheetCache = false;
+    QString m_cachedContactSheetDirKey;
+    bool m_cachedContactSheetRecursive = true;
+    QStringList m_cachedContactSheetSelectedFiles;
+    std::unique_ptr<QTemporaryDir> m_cachedContactSheetTempDir;
+    AiContactSheetGenerator::Result m_cachedContactSheetResult;
+
     QTimer m_timeoutTimer;
     QTimer m_killTimer;
+    QElapsedTimer m_runElapsedTimer;
+    QElapsedTimer m_contactSheetElapsedTimer;
 
     int m_timeoutMs = 0;
 
