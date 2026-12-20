@@ -1,0 +1,4 @@
+File=dolphin_aipanelsettings.kcfg
+ClassName=AiPanelSettings
+Singleton=true
+Mutators=true

@@ -213,6 +213,11 @@ ecm_add_test(aipaneltest.cpp
     TEST_NAME aipaneltest
     LINK_LIBRARIES dolphinprivate dolphinstatic Qt6::Test)
 
+# AiPanelSettingsTest
+ecm_add_test(aipanelsettingstest.cpp
+    TEST_NAME aipanelsettingstest
+    LINK_LIBRARIES dolphinprivate dolphinstatic Qt6::Test)
+
 # The information panel is built only where Baloo is, and so are the tests of it.
 if(HAVE_BALOO)
     # PixmapViewerTest

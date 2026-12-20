@@ -6,6 +6,9 @@
 
 #include "aipanel.h"
 
+#include "aiagentsettingsdialog.h"
+#include "dolphin_aipanelsettings.h"
+
 #include <KColorScheme>
 #include <KLocalizedString>
 #include <KMessageWidget>
@@ -79,9 +82,8 @@ AiPanel::AiPanel(std::unique_ptr<AiAgentRegistry> registry, QWidget *parent)
     connect(m_runner, &AiAgentRunner::cancelled, this, &AiPanel::onRunnerCancelled);
 
     setupUi();
-    refreshAgents();
+    readSettings();
     renderConversationHistory();
-    updateUiState();
 }
 
 AiPanel::~AiPanel()
@@ -217,9 +219,32 @@ void AiPanel::setHasActiveSearchResults(bool active)
 void AiPanel::readSettings()
 {
     if (m_registry) {
+        m_registry->setCustomCliConfig(AiPanelSettings::customAgentCommand(), AiPanelSettings::customAgentArgs());
         m_registry->redetect();
     }
+
+    if (m_runner) {
+        const int timeoutSeconds = qMax(0, AiPanelSettings::timeoutSeconds());
+        m_runner->setTimeoutMs(timeoutSeconds * 1000);
+    }
+
+    if (m_includeSubfoldersCheckBox) {
+        const QSignalBlocker blocker(m_includeSubfoldersCheckBox);
+        m_includeSubfoldersCheckBox->setChecked(AiPanelSettings::recursiveSearchDefault());
+    }
+
     refreshAgents();
+
+    const QString preferredId = AiPanelSettings::preferredAgentId().trimmed();
+    if (!preferredId.isEmpty() && m_agentComboBox) {
+        const int idx = m_agentComboBox->findData(preferredId);
+        if (idx >= 0) {
+            const QSignalBlocker blocker(m_agentComboBox);
+            m_agentComboBox->setCurrentIndex(idx);
+            m_lastSelectedAgentId = preferredId;
+        }
+    }
+
     updateUiState();
 }
 
@@ -333,6 +358,7 @@ void AiPanel::setupUi()
     m_includeSubfoldersCheckBox->setObjectName(QStringLiteral("includeSubfoldersCheckBox"));
     m_includeSubfoldersCheckBox->setChecked(true);
     m_includeSubfoldersCheckBox->setToolTip(i18nc("@info:tooltip", "Search inside subfolders of the current directory"));
+    connect(m_includeSubfoldersCheckBox, &QCheckBox::toggled, this, &AiPanel::onIncludeSubfoldersToggled);
     m_topControlsLayout->addWidget(m_includeSubfoldersCheckBox);
 
     m_selectionOnlyButton = new QToolButton(this);
@@ -368,6 +394,14 @@ void AiPanel::setupUi()
     m_clearResultsButton->setToolTip(i18nc("@info:tooltip", "Return to the normal folder view and clear AI search results"));
     connect(m_clearResultsButton, &QToolButton::clicked, this, &AiPanel::onClearResultsClicked);
     m_topControlsLayout->addWidget(m_clearResultsButton);
+
+    m_settingsButton = new QToolButton(this);
+    m_settingsButton->setObjectName(QStringLiteral("settingsButton"));
+    m_settingsButton->setIcon(QIcon::fromTheme(QStringLiteral("configure")));
+    m_settingsButton->setAutoRaise(true);
+    m_settingsButton->setToolTip(i18nc("@info:tooltip", "Configure AI agents…"));
+    connect(m_settingsButton, &QToolButton::clicked, this, &AiPanel::onSettingsClicked);
+    m_topControlsLayout->addWidget(m_settingsButton);
 
     mainLayout->addLayout(m_topControlsLayout);
 
@@ -511,6 +545,9 @@ void AiPanel::updateUiState()
     m_selectionOnlyButton->setEnabled(!running);
     m_newConversationButton->setEnabled(!running);
     m_clearResultsButton->setEnabled(m_hasActiveSearchResults);
+    if (m_settingsButton) {
+        m_settingsButton->setEnabled(!running);
+    }
 
     m_promptInput->setEnabled(!running && submittable);
 
@@ -748,17 +785,42 @@ void AiPanel::onClearResultsClicked()
     Q_EMIT clearSearchResultsRequested();
 }
 
+void AiPanel::onSettingsClicked()
+{
+    if (isRunning()) {
+        return;
+    }
+
+    AiAgentSettingsDialog dialog(m_registry.get(), this);
+    if (dialog.exec() == QDialog::Accepted) {
+        readSettings();
+    } else {
+        refreshAgents();
+        updateUiState();
+    }
+}
+
 void AiPanel::onAgentSelectionChanged(int index)
 {
     Q_UNUSED(index)
     const QString newId = selectedAgentId();
     if (newId != m_lastSelectedAgentId) {
         m_lastSelectedAgentId = newId;
+        if (!newId.isEmpty()) {
+            AiPanelSettings::setPreferredAgentId(newId);
+            AiPanelSettings::self()->save();
+        }
         if (m_runner && !m_runner->isRunning()) {
             m_runner->resetSession();
         }
     }
     updateUiState();
+}
+
+void AiPanel::onIncludeSubfoldersToggled(bool checked)
+{
+    AiPanelSettings::setRecursiveSearchDefault(checked);
+    AiPanelSettings::self()->save();
 }
 
 void AiPanel::onPromptTextChanged()

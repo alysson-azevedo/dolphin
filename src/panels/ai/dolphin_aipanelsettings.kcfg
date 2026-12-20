@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE kcfg SYSTEM "http://www.kde.org/standards/kcfg/1.0/kcfg.dtd">
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+    <kcfgfile name="dolphinrc"/>
+    <group name="AiPanel">
+        <entry name="PreferredAgentId" type="String">
+            <label>Preferred AI agent identifier</label>
+            <default></default>
+        </entry>
+        <entry name="RecursiveSearchDefault" type="Bool">
+            <label>Include subfolders by default in AI searches</label>
+            <default>true</default>
+        </entry>
+        <entry name="CustomAgentCommand" type="String">
+            <label>Custom CLI AI agent executable command</label>
+            <default></default>
+        </entry>
+        <entry name="CustomAgentArgs" type="String">
+            <label>Custom CLI AI agent argument template</label>
+            <default></default>
+        </entry>
+        <entry name="TimeoutSeconds" type="Int">
+            <label>AI agent execution timeout in seconds (0 disables timeout)</label>
+            <default>0</default>
+            <min>0</min>
+        </entry>
+    </group>
+</kcfg>
