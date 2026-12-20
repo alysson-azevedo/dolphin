@@ -108,6 +108,7 @@ GeneralViewSettingsPage::GeneralViewSettingsPage(const QUrl &url, QWidget *paren
                                "show_information_panel",
                                "show_folders_panel",
                                "show_terminal_panel",
+                               "show_ai_panel",
                                "open_terminal",
                                "go_up",
                                "go_back",

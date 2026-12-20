@@ -47,6 +47,7 @@ class KNewFileMenu;
 class KRecentFilesAction;
 class KToolBarPopupAction;
 class QToolButton;
+class AiPanel;
 class PlacesPanel;
 class TerminalPanel;
 class ServiceMenuShortcutManager;
@@ -438,6 +439,20 @@ private Q_SLOTS:
     void slotTerminalPanelVisibilityChanged(bool visible);
 
     /**
+     * Is invoked whenever the AI panel visibility is changed by the user and then either moves the focus
+     * - to the AI panel prompt input if it was made visible, or
+     * - to the active view if the panel was hidden.
+     * @param visible the new visibility state of the AI panel
+     */
+    void slotAiPanelVisibilityChanged(bool visible);
+
+    /**
+     * Handles AI search results emitted by the AI panel and displays them in the active
+     * view container if its current directory still matches @p baseUrl.
+     */
+    void slotAiSearchResultsReady(const QUrl &baseUrl, const QString &summary, const QList<QUrl> &urls);
+
+    /**
      * Is invoked whenever the Places panel visibility is changed by the user and then either moves the focus
      * - to the Places panel if it was made visible, or
      * - to the active view if the panel was hidden.
@@ -794,6 +809,7 @@ private:
     KIO::OpenUrlJob *m_lastHandleUrlOpenJob;
 
     TerminalPanel *m_terminalPanel;
+    AiPanel *m_aiPanel = nullptr;
     PlacesPanel *m_placesPanel;
     bool m_tearDownFromPlacesRequested;
 

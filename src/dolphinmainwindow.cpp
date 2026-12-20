@@ -24,6 +24,7 @@
 #include "dolphinviewcontainer.h"
 #include "global.h"
 #include "middleclickactioneventfilter.h"
+#include "panels/ai/aipanel.h"
 #include "panels/folders/folderspanel.h"
 #include "panels/places/placespanel.h"
 #include "panels/terminal/terminalpanel.h"
@@ -287,6 +288,10 @@ DolphinMainWindow::~DolphinMainWindow()
     const auto docks = findChildren<DolphinDockWidget *>();
     for (DolphinDockWidget *dock : docks) {
         disconnect(dock, &DolphinDockWidget::visibilityChanged, this, nullptr);
+    }
+
+    if (m_aiPanel && m_aiPanel->isRunning()) {
+        m_aiPanel->cancelActiveSearch();
     }
 }
 
@@ -743,6 +748,10 @@ void DolphinMainWindow::closeEvent(QCloseEvent *event)
         if (sessionSaveTimerActive || m_sessionSaveScheduled) {
             slotSaveSession();
         }
+    }
+
+    if (m_aiPanel && m_aiPanel->isRunning()) {
+        m_aiPanel->cancelActiveSearch();
     }
 
     GeneralSettings::setVersion(CurrentDolphinVersion);
@@ -1260,6 +1269,41 @@ void DolphinMainWindow::slotTerminalPanelVisibilityChanged(bool visible)
     // Putting focus to the Terminal is not handled here but in TerminalPanel::showEvent().
 }
 
+void DolphinMainWindow::slotAiPanelVisibilityChanged(bool visible)
+{
+    if (visible) {
+        if (m_aiPanel) {
+            m_aiPanel->focusPromptInput();
+        }
+        return;
+    }
+
+    if (m_activeViewContainer) {
+        m_activeViewContainer->view()->setFocus();
+    }
+}
+
+void DolphinMainWindow::slotAiSearchResultsReady(const QUrl &baseUrl, const QString &summary, const QList<QUrl> &urls)
+{
+    if (!m_activeViewContainer || !baseUrl.isLocalFile()) {
+        return;
+    }
+
+    const QUrl currentUrl = m_activeViewContainer->url();
+    if (!currentUrl.isLocalFile()) {
+        return;
+    }
+
+    if (QDir::cleanPath(currentUrl.toLocalFile()) != QDir::cleanPath(baseUrl.toLocalFile())) {
+        return;
+    }
+
+    m_activeViewContainer->showAiSearchResults(summary, urls);
+    if (m_aiPanel) {
+        m_aiPanel->setHasActiveSearchResults(m_activeViewContainer->isShowingAiSearchResults());
+    }
+}
+
 void DolphinMainWindow::slotPlacesPanelVisibilityChanged(bool visible)
 {
     if (!visible && m_activeViewContainer) {
@@ -1740,6 +1784,9 @@ void DolphinMainWindow::activeViewChanged(DolphinViewContainer *viewContainer)
     const QUrl url = viewContainer->url();
     Q_EMIT urlChanged(url);
     Q_EMIT selectionChanged(m_activeViewContainer->view()->selectedItems());
+    if (m_aiPanel) {
+        m_aiPanel->setHasActiveSearchResults(m_activeViewContainer->isShowingAiSearchResults());
+    }
 }
 
 void DolphinMainWindow::tabCountChanged(int count)
@@ -2537,6 +2584,43 @@ void DolphinMainWindow::setupDockWidgets()
     } // endif "shell_access" allowed
 #endif // HAVE_TERMINAL
 
+    // Setup "AI Assistant"
+    DolphinDockWidget *aiDock = new DolphinDockWidget(i18nc("@title:window", "AI Assistant"), this);
+    aiDock->setLocked(lock);
+    aiDock->setObjectName(QStringLiteral("aiDock"));
+    m_aiPanel = new AiPanel(aiDock);
+    m_aiPanel->setCustomContextMenuActions({lockLayoutAction});
+    aiDock->setWidget(m_aiPanel);
+
+    connect(m_aiPanel, &AiPanel::hideAiPanel, aiDock, &DolphinDockWidget::hide);
+    connect(aiDock, &DolphinDockWidget::visibilityChanged, this, &DolphinMainWindow::slotAiPanelVisibilityChanged);
+    connect(this, &DolphinMainWindow::urlChanged, m_aiPanel, &AiPanel::setUrl);
+    connect(this, &DolphinMainWindow::urlRefreshed, m_aiPanel, &AiPanel::refreshUrl);
+    connect(this, &DolphinMainWindow::selectionChanged, m_aiPanel, &AiPanel::setSelection);
+    connect(this, &DolphinMainWindow::settingsChanged, m_aiPanel, &AiPanel::readSettings);
+    connect(m_aiPanel, &AiPanel::searchResultsReady, this, &DolphinMainWindow::slotAiSearchResultsReady);
+    connect(m_aiPanel, &AiPanel::clearSearchResultsRequested, this, [this]() {
+        if (m_activeViewContainer) {
+            m_activeViewContainer->clearAiSearchResults();
+        }
+    });
+
+    createPanelAction(QIcon::fromTheme(QStringLiteral("search")), Qt::Key_F8, aiDock, QStringLiteral("show_ai_panel"));
+
+    addDockWidget(Qt::BottomDockWidgetArea, aiDock);
+    aiDock->hide();
+
+    actionCollection()
+        ->action(QStringLiteral("show_ai_panel"))
+        ->setWhatsThis(xi18nc("@info:whatsthis",
+                              "<para>This toggles the <emphasis>AI Assistant</emphasis> panel at the bottom of the window."
+                              "<nl/>It lets you search for files in the current folder using natural language.</para>"));
+    aiDock->setWhatsThis(xi18nc("@info:whatsthis",
+                                "<para>This is the <emphasis>AI Assistant</emphasis> panel. "
+                                "Use natural language prompts to find files in the current folder and display the matches "
+                                "directly in the main view.</para>")
+                         + panelWhatsThis);
+
     if (GeneralSettings::version() < 200) {
         infoDock->hide();
         foldersDock->hide();
@@ -2626,6 +2710,7 @@ void DolphinMainWindow::setupDockWidgets()
 #endif
     panelsMenu->addAction(ac->action(QStringLiteral("show_folders_panel")));
     panelsMenu->addAction(ac->action(QStringLiteral("show_terminal_panel")));
+    panelsMenu->addAction(ac->action(QStringLiteral("show_ai_panel")));
     panelsMenu->addSeparator();
     panelsMenu->addAction(lockLayoutAction);
     panelsMenu->addSeparator();
@@ -2836,6 +2921,11 @@ void DolphinMainWindow::connectViewSignals(DolphinViewContainer *container)
     connect(container, &DolphinViewContainer::captionChanged, this, &DolphinMainWindow::updateWindowTitle);
     connect(container, &DolphinViewContainer::tabRequested, this, &DolphinMainWindow::openNewTab);
     connect(container, &DolphinViewContainer::activeTabRequested, this, &DolphinMainWindow::openNewTabAndActivate);
+    connect(container, &DolphinViewContainer::aiSearchResultsCleared, this, [this, container]() {
+        if (container == m_activeViewContainer && m_aiPanel) {
+            m_aiPanel->setHasActiveSearchResults(false);
+        }
+    });
 
     // A container that replaces its view needs the view signals connected again.
     connect(container, &DolphinViewContainer::viewReplaced, this, [this, container]() {

@@ -9,6 +9,7 @@
 #include "dolphin_generalsettings.h"
 #include "dolphinconfigsync.h"
 #include "dolphincontextmenu.h"
+#include "dolphindockwidget.h"
 #include "dolphinnavigatorswidgetaction.h"
 #include "dolphinnewfilemenu.h"
 #include "dolphinplacesmodelsingleton.h"
@@ -23,6 +24,7 @@
 #include "kitemviews/kitemlistselectionmanager.h"
 #include "kitemviews/kitemlistwidget.h"
 #include "kitemviews/private/kitemlistroleeditor.h"
+#include "panels/ai/aipanel.h"
 #include "search/bar.h"
 #include "settings/viewmodes/viewmodesettings.h"
 #include "testdir.h"
@@ -45,6 +47,7 @@
 #include <QFileSystemWatcher>
 #include <QKeySequence>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QScopeGuard>
 #include <QScopedPointer>
 #include <QSignalBlocker>
@@ -52,6 +55,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QUrlQuery>
 
 #include "testenvironment.h"
@@ -123,6 +127,8 @@ private Q_SLOTS:
     void testTheSelectionModeBarFollowsAViewOfAnotherMode();
     void testTheSecondViewOfASplitReportsARedirectionAsTheFirst();
     void testNavigatorButtonsKeepTheRowHeight();
+    void testAiPanelDockAndShortcut();
+    void testAiPanelSyncAndSearchResults();
     void cleanupTestCase();
 
 private:
@@ -2811,6 +2817,136 @@ void DolphinMainWindowTest::testNavigatorButtonsKeepTheRowHeight()
     }
 }
 
+void DolphinMainWindowTest::testAiPanelDockAndShortcut()
+{
+    QScopedPointer<TestDir> testDir{new TestDir()};
+    m_mainWindow->openDirectories({testDir->url()}, false);
+    m_mainWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_mainWindow.data()));
+    QVERIFY(QTest::qWaitForWindowActive(m_mainWindow.data()));
+
+    QAction *showAiPanelAction = m_mainWindow->actionCollection()->action(QStringLiteral("show_ai_panel"));
+    QVERIFY(showAiPanelAction);
+    QCOMPARE(m_mainWindow->actionCollection()->defaultShortcut(showAiPanelAction), QKeySequence(Qt::Key_F8));
+
+    auto *panelsMenu = qobject_cast<KActionMenu *>(m_mainWindow->actionCollection()->action(QStringLiteral("panels")));
+    QVERIFY(panelsMenu);
+    QVERIFY(panelsMenu->menu()->actions().contains(showAiPanelAction));
+
+    auto *aiDock = m_mainWindow->findChild<DolphinDockWidget *>(QStringLiteral("aiDock"));
+    QVERIFY(aiDock);
+    QCOMPARE(m_mainWindow->dockWidgetArea(aiDock), Qt::BottomDockWidgetArea);
+    QCOMPARE(aiDock->allowedAreas(), Qt::AllDockWidgetAreas);
+    QVERIFY(!aiDock->isVisible());
+
+    auto *aiPanel = aiDock->findChild<AiPanel *>();
+    QVERIFY(aiPanel);
+    if (aiPanel->agentRegistry()->availableAdapters().isEmpty()) {
+        aiPanel->agentRegistry()->setCustomCliConfig(QStringLiteral("/bin/sh"), QStringLiteral("-c true"));
+        aiPanel->readSettings();
+    }
+
+    auto *promptInput = aiPanel->findChild<QPlainTextEdit *>(QStringLiteral("promptInput"));
+    QVERIFY(promptInput);
+    QVERIFY(promptInput->isEnabled());
+
+    // Show AI panel and verify prompt input receives focus.
+    showAiPanelAction->trigger();
+    QTRY_VERIFY(aiDock->isVisible());
+    QTRY_VERIFY(promptInput->hasFocus());
+
+    // Hide AI panel and verify focus returns to the active view.
+    showAiPanelAction->trigger();
+    QTRY_VERIFY(!aiDock->isVisible());
+    QTRY_VERIFY(m_mainWindow->activeViewContainer()->view()->hasFocus());
+
+    // Emitting hideAiPanel closes the dock.
+    showAiPanelAction->trigger();
+    QTRY_VERIFY(aiDock->isVisible());
+    Q_EMIT aiPanel->hideAiPanel();
+    QTRY_VERIFY(!aiDock->isVisible());
+}
+
+void DolphinMainWindowTest::testAiPanelSyncAndSearchResults()
+{
+    QScopedPointer<TestDir> testDir{new TestDir()};
+    testDir->createFile("cat.jpg");
+    testDir->createFile("dog.jpg");
+    testDir->createDir("sub");
+    testDir->createFile("sub/note.txt");
+
+    const QUrl baseUrl = testDir->url();
+    const QUrl subUrl = QUrl::fromLocalFile(QDir::cleanPath(testDir->path() + QStringLiteral("/sub")));
+    const QUrl catUrl = QUrl::fromLocalFile(QDir::cleanPath(testDir->path() + QStringLiteral("/cat.jpg")));
+
+    m_mainWindow->openDirectories({baseUrl}, false);
+    m_mainWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_mainWindow.data()));
+
+    QSignalSpy loadingSpy(m_mainWindow->activeViewContainer()->view(), &DolphinView::directoryLoadingCompleted);
+    if (m_mainWindow->activeViewContainer()->view()->itemsCount() == 0) {
+        QVERIFY(loadingSpy.wait());
+    }
+
+    auto *aiDock = m_mainWindow->findChild<DolphinDockWidget *>(QStringLiteral("aiDock"));
+    QVERIFY(aiDock);
+    auto *aiPanel = aiDock->findChild<AiPanel *>();
+    QVERIFY(aiPanel);
+
+    auto *selectionOnlyButton = aiPanel->findChild<QToolButton *>(QStringLiteral("selectionOnlyButton"));
+    auto *clearResultsButton = aiPanel->findChild<QToolButton *>(QStringLiteral("clearResultsButton"));
+    QVERIFY(selectionOnlyButton);
+    QVERIFY(clearResultsButton);
+
+    // URL sync on initial open.
+    QCOMPARE(QDir::cleanPath(aiPanel->url().toLocalFile()), QDir::cleanPath(baseUrl.toLocalFile()));
+    QVERIFY(!clearResultsButton->isEnabled());
+
+    // Selection sync.
+    m_mainWindow->actionCollection()->action(KStandardAction::name(KStandardAction::SelectAll))->trigger();
+    QTRY_VERIFY(!selectionOnlyButton->isHidden());
+
+    // Stale search results for a different directory must be ignored.
+    Q_EMIT aiPanel->searchResultsReady(subUrl, QStringLiteral("stale"), {catUrl});
+    QVERIFY(!m_mainWindow->activeViewContainer()->isShowingAiSearchResults());
+    QVERIFY(!clearResultsButton->isEnabled());
+
+    // Matching search results populate the active view container and sync back to AiPanel.
+    Q_EMIT aiPanel->searchResultsReady(baseUrl, QStringLiteral("cats"), {catUrl});
+    QVERIFY(m_mainWindow->activeViewContainer()->isShowingAiSearchResults());
+    QVERIFY(clearResultsButton->isEnabled());
+
+    // Clearing from AiPanel clears the active view container and disables the clear button.
+    Q_EMIT aiPanel->clearSearchResultsRequested();
+    QVERIFY(!m_mainWindow->activeViewContainer()->isShowingAiSearchResults());
+    QVERIFY(!clearResultsButton->isEnabled());
+
+    // Navigating away clears active AI search results and syncs back to AiPanel.
+    Q_EMIT aiPanel->searchResultsReady(baseUrl, QStringLiteral("cats"), {catUrl});
+    QVERIFY(m_mainWindow->activeViewContainer()->isShowingAiSearchResults());
+    QVERIFY(clearResultsButton->isEnabled());
+
+    m_mainWindow->changeUrl(subUrl);
+    QCOMPARE(QDir::cleanPath(aiPanel->url().toLocalFile()), QDir::cleanPath(subUrl.toLocalFile()));
+    QVERIFY(!m_mainWindow->activeViewContainer()->isShowingAiSearchResults());
+    QVERIFY(!clearResultsButton->isEnabled());
+
+    // Tab switching preserves per-container AI search state in AiPanel.
+    m_mainWindow->openNewTabAndActivate(baseUrl);
+    QCOMPARE(QDir::cleanPath(aiPanel->url().toLocalFile()), QDir::cleanPath(baseUrl.toLocalFile()));
+    Q_EMIT aiPanel->searchResultsReady(baseUrl, QStringLiteral("cats"), {catUrl});
+    QVERIFY(m_mainWindow->activeViewContainer()->isShowingAiSearchResults());
+    QVERIFY(clearResultsButton->isEnabled());
+
+    m_mainWindow->actionCollection()->action(QStringLiteral("activate_prev_tab"))->trigger();
+    QCOMPARE(QDir::cleanPath(aiPanel->url().toLocalFile()), QDir::cleanPath(subUrl.toLocalFile()));
+    QVERIFY(!clearResultsButton->isEnabled());
+
+    m_mainWindow->actionCollection()->action(QStringLiteral("activate_next_tab"))->trigger();
+    QCOMPARE(QDir::cleanPath(aiPanel->url().toLocalFile()), QDir::cleanPath(baseUrl.toLocalFile()));
+    QVERIFY(clearResultsButton->isEnabled());
+}
+
 void DolphinMainWindowTest::cleanupTestCase()
 {
     m_mainWindow->showNormal();
@@ -2823,6 +2959,8 @@ void DolphinMainWindowTest::cleanupTestCase()
 #if HAVE_TERMINAL
     m_mainWindow->actionCollection()->action(QStringLiteral("show_terminal_panel"))->setChecked(false); // hide panel
 #endif
+
+    m_mainWindow->actionCollection()->action(QStringLiteral("show_ai_panel"))->setChecked(false); // hide panel
 
     // Quit Dolphin to save the hiding of panels and make sure that normal Quit doesn't crash.
     m_mainWindow->actionCollection()->action(KStandardAction::name(KStandardAction::Quit))->trigger();
