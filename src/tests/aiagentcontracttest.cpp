@@ -320,13 +320,17 @@ void AiAgentContractTest::testAdapterInvocationsAndReadOnlyFlags()
 
         const AiAgentInvocation inv = adapter.buildInvocation(req);
         QCOMPARE(inv.program, QStringLiteral("/usr/local/bin/agy"));
-        QVERIFY(inv.arguments.contains(QStringLiteral("--print")));
+        QVERIFY(inv.arguments.contains(QStringLiteral("--output-format")));
         QVERIFY(inv.arguments.contains(QStringLiteral("stream-json")));
         QVERIFY(inv.arguments.contains(QStringLiteral("--mode")));
         QVERIFY(inv.arguments.contains(QStringLiteral("plan")));
+        QVERIFY(inv.arguments.contains(QStringLiteral("--sandbox")));
+        QVERIFY(inv.arguments.contains(QStringLiteral("--dangerously-skip-permissions")));
         QVERIFY(inv.arguments.contains(QStringLiteral("--json-schema")));
         QVERIFY(inv.arguments.contains(QStringLiteral("--resume")));
         QVERIFY(inv.arguments.contains(QStringLiteral("session-42")));
+        QVERIFY(inv.arguments.last().startsWith(QStringLiteral("--print=")));
+        QVERIFY(inv.arguments.last().contains(QStringLiteral("Find CMake files")));
     }
 
     // claude
@@ -354,6 +358,7 @@ void AiAgentContractTest::testAdapterInvocationsAndReadOnlyFlags()
         QVERIFY(inv.arguments.contains(QStringLiteral("--json")));
         QVERIFY(inv.arguments.contains(QStringLiteral("--sandbox")));
         QVERIFY(inv.arguments.contains(QStringLiteral("read-only")));
+        QVERIFY(inv.arguments.contains(QStringLiteral("--skip-git-repo-check")));
     }
 
     // gemini
@@ -411,9 +416,50 @@ void AiAgentContractTest::testCustomCliAdapterPlaceholdersAndStdinFallback()
 
 void AiAgentContractTest::testStreamLineParsing()
 {
-    // Agy / Claude stream-json events
+    // Real agy NDJSON events (captured from agy --output-format stream-json)
     {
         AgyAgentAdapter adapter;
+        const auto initEvent =
+            adapter.parseStreamLine(R"({"event":"init","conversation_id":"3ae307b6-3916-4000-a7ca-7721e9885500","init":{"cwd":"/tmp/test"}})");
+        QVERIFY(initEvent.has_value());
+        QCOMPARE(initEvent->type, AiStreamEvent::Type::SessionId);
+        QCOMPARE(initEvent->sessionId, QStringLiteral("3ae307b6-3916-4000-a7ca-7721e9885500"));
+
+        const auto toolActiveEvent = adapter.parseStreamLine(
+            R"({"event":"step_update","step_update":{"conversation_id":"3ae307b6-3916-4000-a7ca-7721e9885500","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command"}}})");
+        QVERIFY(toolActiveEvent.has_value());
+        QCOMPARE(toolActiveEvent->type, AiStreamEvent::Type::Progress);
+        QVERIFY(toolActiveEvent->text.contains(QStringLiteral("run_command")));
+        QCOMPARE(toolActiveEvent->sessionId, QStringLiteral("3ae307b6-3916-4000-a7ca-7721e9885500"));
+
+        const auto toolDoneEvent = adapter.parseStreamLine(
+            R"({"event":"step_update","step_update":{"conversation_id":"3ae307b6-3916-4000-a7ca-7721e9885500","step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command"}})");
+        QVERIFY(!toolDoneEvent.has_value());
+
+        const auto deltaEvent = adapter.parseStreamLine(
+            R"({"event":"step_update","step_update":{"conversation_id":"3ae307b6-3916-4000-a7ca-7721e9885500","step_index":7,"state":"DONE","step_type":"agent_response","text_delta":"{\"actions\":[],\"matches\":[],\"summary\":\"Found 2 cat photos\"}\n"}})");
+        QVERIFY(deltaEvent.has_value());
+        QCOMPARE(deltaEvent->type, AiStreamEvent::Type::PartialText);
+        QVERIFY(deltaEvent->hasStructuredResult);
+
+        const auto resultEvent = adapter.parseStreamLine(
+            R"({"event":"result","result":{"conversation_id":"3ae307b6-3916-4000-a7ca-7721e9885500","status":"SUCCESS","response":"{\"actions\":[],\"matches\":[],\"summary\":\"Found 2 cat photos\"}\n","structured_output":{"actions":[],"matches":[],"summary":"Found 2 cat photos"}}})");
+        QVERIFY(resultEvent.has_value());
+        QCOMPARE(resultEvent->type, AiStreamEvent::Type::FinalResult);
+        QVERIFY(resultEvent->hasStructuredResult);
+        QCOMPARE(resultEvent->sessionId, QStringLiteral("3ae307b6-3916-4000-a7ca-7721e9885500"));
+        QVERIFY(resultEvent->text.contains(QStringLiteral("Found 2 cat photos")));
+
+        const auto deniedEvent = adapter.parseStreamLine(
+            R"({"event":"result","result":{"conversation_id":"d6260e1b-2b17-445d-b88e-dd39c75bf705","status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}})");
+        QVERIFY(deniedEvent.has_value());
+        QCOMPARE(deniedEvent->type, AiStreamEvent::Type::Error);
+        QVERIFY(deniedEvent->text.contains(QStringLiteral("denied")));
+    }
+
+    // Claude stream-json events (and Agy fallback)
+    {
+        ClaudeAgentAdapter adapter;
         const auto sysEvent = adapter.parseStreamLine(R"({"type":"system","subtype":"init","session_id":"abc-123"})");
         QVERIFY(sysEvent.has_value());
         QCOMPARE(sysEvent->type, AiStreamEvent::Type::SessionId);
