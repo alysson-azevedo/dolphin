@@ -347,6 +347,7 @@ target_sources(dolphinstatic PRIVATE
     panels/ai/aiagenttypes.cpp
     panels/ai/aiagentadapter.cpp
     panels/ai/aiagentregistry.cpp
+    panels/ai/aiagentrunner.cpp
     panels/folders/foldersitemlistwidget.cpp
     panels/folders/treeviewcontextmenu.cpp
     panels/folders/folderspanel.cpp
@@ -407,6 +408,7 @@ target_sources(dolphinstatic PRIVATE
     panels/ai/aiagenttypes.h
     panels/ai/aiagentadapter.h
     panels/ai/aiagentregistry.h
+    panels/ai/aiagentrunner.h
     panels/folders/foldersitemlistwidget.h
     panels/folders/treeviewcontextmenu.h
     panels/folders/folderspanel.h
