@@ -344,6 +344,9 @@ target_sources(dolphinstatic PRIVATE
     filterbar/filterbar.cpp
     panels/places/placespanel.cpp
     panels/panel.cpp
+    panels/ai/aiagenttypes.cpp
+    panels/ai/aiagentadapter.cpp
+    panels/ai/aiagentregistry.cpp
     panels/folders/foldersitemlistwidget.cpp
     panels/folders/treeviewcontextmenu.cpp
     panels/folders/folderspanel.cpp
@@ -401,6 +404,9 @@ target_sources(dolphinstatic PRIVATE
     filterbar/filterbar.h
     panels/places/placespanel.h
     panels/panel.h
+    panels/ai/aiagenttypes.h
+    panels/ai/aiagentadapter.h
+    panels/ai/aiagentregistry.h
     panels/folders/foldersitemlistwidget.h
     panels/folders/treeviewcontextmenu.h
     panels/folders/folderspanel.h

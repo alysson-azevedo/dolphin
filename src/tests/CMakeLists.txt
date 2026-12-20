@@ -193,6 +193,11 @@ ecm_add_test(folderspaneltest.cpp
     TEST_NAME folderspaneltest
     LINK_LIBRARIES dolphinprivate dolphinstatic Qt6::Test testdir)
 
+# AiAgentContractTest
+ecm_add_test(aiagentcontracttest.cpp
+    TEST_NAME aiagentcontracttest
+    LINK_LIBRARIES dolphinprivate dolphinstatic Qt6::Test)
+
 # The information panel is built only where Baloo is, and so are the tests of it.
 if(HAVE_BALOO)
     # PixmapViewerTest
