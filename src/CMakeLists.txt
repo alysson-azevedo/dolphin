@@ -348,6 +348,7 @@ target_sources(dolphinstatic PRIVATE
     panels/ai/aiagentadapter.cpp
     panels/ai/aiagentregistry.cpp
     panels/ai/aiagentrunner.cpp
+    panels/ai/aiagentsettingsdialog.cpp
     panels/ai/aipanel.cpp
     panels/folders/foldersitemlistwidget.cpp
     panels/folders/treeviewcontextmenu.cpp
@@ -410,6 +411,7 @@ target_sources(dolphinstatic PRIVATE
     panels/ai/aiagentadapter.h
     panels/ai/aiagentregistry.h
     panels/ai/aiagentrunner.h
+    panels/ai/aiagentsettingsdialog.h
     panels/ai/aipanel.h
     panels/folders/foldersitemlistwidget.h
     panels/folders/treeviewcontextmenu.h
@@ -493,6 +495,11 @@ kconfig_add_kcfg_files(dolphinstatic
     panels/folders/dolphin_folderspanelsettings.kcfgc
     panels/places/dolphin_placespanelsettings.kcfgc
     search/dolphin_searchsettings.kcfgc
+)
+
+kconfig_add_kcfg_files(dolphinstatic
+    panels/ai/dolphin_aipanelsettings.kcfgc
+    GENERATE_MOC
 )
 
 qt_generate_dbus_interface(${CMAKE_CURRENT_SOURCE_DIR}/dolphinmainwindow.h org.kde.DolphinMainWindow.xml)

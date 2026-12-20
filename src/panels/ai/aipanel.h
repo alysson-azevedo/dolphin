@@ -96,7 +96,9 @@ private Q_SLOTS:
     void onSubmitOrCancelClicked();
     void onNewConversationClicked();
     void onClearResultsClicked();
+    void onSettingsClicked();
     void onAgentSelectionChanged(int index);
+    void onIncludeSubfoldersToggled(bool checked);
     void onPromptTextChanged();
     void onHistoryAnchorClicked(const QUrl &link);
     void onRunnerStarted();
@@ -143,6 +145,7 @@ private:
     QToolButton *m_selectionOnlyButton = nullptr;
     QToolButton *m_newConversationButton = nullptr;
     QToolButton *m_clearResultsButton = nullptr;
+    QToolButton *m_settingsButton = nullptr;
 
     // Banners
     KMessageWidget *m_nonLocalBanner = nullptr;

@@ -5,6 +5,7 @@
  */
 
 #include "panels/ai/aipanel.h"
+#include "dolphin_aipanelsettings.h"
 #include "testenvironment.h"
 
 #include <KFileItem>
@@ -67,6 +68,7 @@ public:
     }
 
 private Q_SLOTS:
+    void init();
     void testNonLocalUrlWarningAndEnableOnLocal();
     void testNoAgentDetectedBanner();
     void testSelectionOnlyChip();
@@ -74,6 +76,12 @@ private Q_SLOTS:
     void testSearchStreamingMultiTurnAndNewConversation();
     void testCancelActiveSearch();
 };
+
+void AiPanelTest::init()
+{
+    AiPanelSettings::self()->setDefaults();
+    AiPanelSettings::self()->save();
+}
 
 void AiPanelTest::testNonLocalUrlWarningAndEnableOnLocal()
 {
@@ -148,8 +156,10 @@ void AiPanelTest::testNoAgentDetectedBanner()
     QVERIFY(!promptInput->isEnabled());
     QVERIFY(!submitButton->isEnabled());
 
-    // Configuring a custom CLI command and refreshing settings enables the panel
-    panel.agentRegistry()->setCustomCliConfig(shPath, QStringLiteral("-c 'echo ok'"));
+    // Configuring a custom CLI command in settings and refreshing enables the panel
+    AiPanelSettings::setCustomAgentCommand(shPath);
+    AiPanelSettings::setCustomAgentArgs(QStringLiteral("-c 'echo ok'"));
+    AiPanelSettings::self()->save();
     panel.readSettings();
 
     QVERIFY(noAgentBanner->isHidden());
