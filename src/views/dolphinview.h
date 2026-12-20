@@ -448,6 +448,22 @@ public:
      */
     bool isViewSettingsDefaults() const;
 
+    /**
+     * Displays a virtual list of items from \a urls rooted at \a baseUrl
+     * (e.g. multi-folder AI search results) in the main view.
+     */
+    void showCustomItems(const QUrl &baseUrl, const QList<QUrl> &urls);
+
+    /**
+     * @return True if the view is currently showing custom virtual items.
+     */
+    bool isShowingCustomItems() const;
+
+    /**
+     * Clears custom virtual items and reloads the normal directory at url().
+     */
+    void clearCustomItems();
+
 public Q_SLOTS:
 
     virtual void reload();

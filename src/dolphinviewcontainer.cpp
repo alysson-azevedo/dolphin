@@ -63,11 +63,12 @@ struct LayoutStructure {
     int searchBar = 0;
     int adminBar = 1;
     int messageWidget = 2;
-    int selectionModeTopBar = 3;
-    int view = 4;
-    int selectionModeBottomBar = 5;
-    int filterBar = 6;
-    int statusBar = 7;
+    int aiSearchBanner = 3;
+    int selectionModeTopBar = 4;
+    int view = 5;
+    int selectionModeBottomBar = 6;
+    int filterBar = 7;
+    int statusBar = 8;
 };
 constexpr LayoutStructure positionFor;
 
@@ -85,6 +86,9 @@ DolphinViewContainer::DolphinViewContainer(const QUrl &url, QWidget *parent)
     , m_authorizeToEnterFolderAction{nullptr}
     , m_createFolderAction(nullptr)
     , m_messageWidget(nullptr)
+    , m_aiSearchBanner(nullptr)
+    , m_clearAiSearchAction(nullptr)
+    , m_isShowingAiSearchResults(false)
     , m_selectionModeTopBar{nullptr}
     , m_view(nullptr)
     , m_filterBar(nullptr)
@@ -104,6 +108,18 @@ DolphinViewContainer::DolphinViewContainer(const QUrl &url, QWidget *parent)
     m_messageWidget->setCloseButtonVisible(true);
     m_messageWidget->setPosition(KMessageWidget::Header);
     m_messageWidget->hide();
+
+    m_aiSearchBanner = new KMessageWidget(this);
+    m_aiSearchBanner->setObjectName(QStringLiteral("aiSearchBanner"));
+    m_aiSearchBanner->setMessageType(KMessageWidget::Information);
+    m_aiSearchBanner->setPosition(KMessageWidget::Header);
+    m_aiSearchBanner->setCloseButtonVisible(false);
+    m_aiSearchBanner->setWordWrap(true);
+    m_aiSearchBanner->hide();
+
+    m_clearAiSearchAction = new QAction(QIcon::fromTheme(QStringLiteral("go-previous")), i18nc("@action:button", "Back to folder"), this);
+    connect(m_clearAiSearchAction, &QAction::triggered, this, &DolphinViewContainer::clearAiSearchResults);
+    m_aiSearchBanner->addAction(m_clearAiSearchAction);
 
 #if !defined(Q_OS_WIN) && !defined(Q_OS_HAIKU)
     if (getuid() == 0) {
@@ -161,6 +177,7 @@ DolphinViewContainer::DolphinViewContainer(const QUrl &url, QWidget *parent)
     connect(undoManager, &KIO::FileUndoManager::jobRecordingFinished, this, &DolphinViewContainer::delayedStatusBarUpdate);
 
     m_topLayout->addWidget(m_messageWidget, positionFor.messageWidget, 0);
+    m_topLayout->addWidget(m_aiSearchBanner, positionFor.aiSearchBanner, 0);
     m_topLayout->addWidget(m_view, positionFor.view, 0);
     m_topLayout->addWidget(m_filterBar, positionFor.filterBar, 0);
     if (GeneralSettings::showStatusBar() == GeneralSettings::EnumShowStatusBar::FullWidth) {
@@ -250,6 +267,8 @@ void DolphinViewContainer::connectViewSignals()
 
 void DolphinViewContainer::swapView(DolphinView::Mode mode)
 {
+    resetAiSearchState();
+
     auto oldView = m_view;
     // A swap while navigating has the navigator on the new folder, and the old view still on the last one.
     const QUrl savedUrl = m_urlNavigator->locationUrl();
@@ -681,6 +700,7 @@ QString DolphinViewContainer::placesText() const
 
 void DolphinViewContainer::reload()
 {
+    resetAiSearchState();
     view()->reload();
     m_messageWidget->hide();
     m_statusBar->updateSpaceInfo();
@@ -751,7 +771,67 @@ void DolphinViewContainer::setUrl(const QUrl &newUrl)
         if (m_searchBar && !Search::isSupportedSearchScheme(newUrl.scheme())) {
             m_searchBar->setSearchPath(newUrl);
         }
+    } else if (isShowingAiSearchResults()) {
+        clearAiSearchResults();
     }
+}
+
+void DolphinViewContainer::showAiSearchResults(const QString &querySummary, const QList<QUrl> &urls)
+{
+    m_isShowingAiSearchResults = true;
+    m_view->showCustomItems(url(), urls);
+
+    const int resultCount = m_view->itemsCount();
+    const QString trimmedSummary = querySummary.trimmed();
+    QString bannerText;
+    if (resultCount == 0) {
+        if (!trimmedSummary.isEmpty()) {
+            bannerText = i18nc("@info", "AI Search: no matching items found — %1", trimmedSummary);
+        } else {
+            bannerText = i18nc("@info", "AI Search: no matching items found");
+        }
+    } else {
+        if (!trimmedSummary.isEmpty()) {
+            bannerText = i18ncp("@info", "AI Search: 1 item found — %2", "AI Search: %1 items found — %2", resultCount, trimmedSummary);
+        } else {
+            bannerText = i18ncp("@info", "AI Search: 1 item found", "AI Search: %1 items found", resultCount);
+        }
+    }
+
+    m_aiSearchBanner->setText(bannerText);
+    if (isVisible()) {
+        m_aiSearchBanner->animatedShow();
+    } else {
+        m_aiSearchBanner->show();
+    }
+}
+
+void DolphinViewContainer::clearAiSearchResults()
+{
+    if (!isShowingAiSearchResults()) {
+        return;
+    }
+
+    m_isShowingAiSearchResults = false;
+    m_aiSearchBanner->hide();
+    m_view->clearCustomItems();
+    Q_EMIT aiSearchResultsCleared();
+}
+
+bool DolphinViewContainer::isShowingAiSearchResults() const
+{
+    return m_isShowingAiSearchResults || m_view->isShowingCustomItems();
+}
+
+void DolphinViewContainer::resetAiSearchState()
+{
+    if (!m_isShowingAiSearchResults && !m_aiSearchBanner->isVisible()) {
+        return;
+    }
+
+    m_isShowingAiSearchResults = false;
+    m_aiSearchBanner->hide();
+    Q_EMIT aiSearchResultsCleared();
 }
 
 void DolphinViewContainer::markNextUrlAsPlace(const QUrl &url)
@@ -824,7 +904,7 @@ void DolphinViewContainer::slotDirectoryLoadingCompleted()
 {
     m_statusBar->showProgress(QString(), 100);
 
-    if (isSearchUrl(url()) && m_view->itemsCount() == 0) {
+    if ((isSearchUrl(url()) || isShowingAiSearchResults()) && m_view->itemsCount() == 0) {
         // The dir lister has been completed on a Baloo-URI and no items have been found. Instead
         // of showing the default status bar information ("0 items") a more helpful information is given:
         m_statusBar->setDefaultText(i18nc("@info:status", "No items found."));
@@ -1108,6 +1188,7 @@ void DolphinViewContainer::slotUrlNavigatorLocationChanged(const QUrl &url)
 
         updateViewPropertiesContext(url);
 
+        resetAiSearchState();
         m_view->setUrl(url);
         tryRestoreViewState();
 

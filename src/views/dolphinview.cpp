@@ -70,6 +70,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDropEvent>
+#include <QFileInfo>
 #if KIO_VERSION < QT_VERSION_CHECK(6, 31, 0)
 #include <QFile>
 #endif
@@ -767,6 +768,22 @@ void DolphinView::requestStatusBarText()
             // At least 2 items are selected
             emitStatusBarText(folderCount, fileCount, totalFileSize, HasSelection);
         }
+    } else if (isShowingCustomItems()) {
+        int folderCount = 0;
+        int fileCount = 0;
+        KIO::filesize_t totalFileSize = 0;
+
+        const int itemCount = m_model->count();
+        for (int i = 0; i < itemCount; ++i) {
+            const KFileItem item = m_model->fileItem(i);
+            if (item.isDir()) {
+                ++folderCount;
+            } else {
+                ++fileCount;
+                totalFileSize += item.size();
+            }
+        }
+        emitStatusBarText(folderCount, fileCount, totalFileSize, NoSelection);
     } else { // has no selection
         const KFileItem root = rootItem();
         if (!root.url().isValid()) {
@@ -3113,6 +3130,8 @@ void DolphinView::updatePlaceholderLabel()
 
     if (m_loadingState == LoadingState::Canceled) {
         m_placeholderLabel->setText(i18n("Loading canceled"));
+    } else if (isShowingCustomItems()) {
+        m_placeholderLabel->setText(i18n("No items matching the search"));
     } else {
         m_placeholderLabel->setText(emptyFolderText(m_url, nameFilter()));
     }
@@ -3167,6 +3186,46 @@ void DolphinView::expandToUrl(const QUrl &directory)
     if (viewMode() == Mode::DetailsView && DetailsModeSettings::expandableFolders()) {
         m_model->expandParentDirectories(directory);
     }
+}
+
+void DolphinView::showCustomItems(const QUrl &baseUrl, const QList<QUrl> &urls)
+{
+    clearSelection();
+    hideToolTip();
+
+    const QUrl effectiveBaseUrl = baseUrl.isValid() ? baseUrl : m_url;
+
+    KFileItemList items;
+    items.reserve(urls.count());
+    for (const QUrl &itemUrl : urls) {
+        if (!itemUrl.isValid()) {
+            continue;
+        }
+        if (itemUrl.isLocalFile() && !QFileInfo::exists(itemUrl.toLocalFile())) {
+            continue;
+        }
+        KFileItem item(itemUrl);
+        item.setDelayedMimeTypes(true);
+        items.append(item);
+    }
+
+    m_model->loadCustomItems(effectiveBaseUrl, items);
+}
+
+bool DolphinView::isShowingCustomItems() const
+{
+    return m_model->isShowingCustomItems();
+}
+
+void DolphinView::clearCustomItems()
+{
+    if (!isShowingCustomItems()) {
+        return;
+    }
+
+    clearSelection();
+    hideToolTip();
+    loadDirectory(m_url, true);
 }
 
 #include "moc_dolphinview.cpp"

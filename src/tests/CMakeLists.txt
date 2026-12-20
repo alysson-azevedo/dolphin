@@ -133,6 +133,11 @@ ecm_add_test(dolphinviewcontainertest.cpp
 TEST_NAME dolphinviewcontainertest
 LINK_LIBRARIES dolphinprivate dolphinstatic Qt6::Test testdir)
 
+# AiSearchVirtualViewTest
+ecm_add_test(aisearchvirtualviewtest.cpp
+TEST_NAME aisearchvirtualviewtest
+LINK_LIBRARIES dolphinprivate dolphinstatic Qt6::Test testdir)
+
 # DragAndDropHelperTest
 ecm_add_test(draganddrophelpertest.cpp LINK_LIBRARIES dolphinprivate Qt6::Test)
 

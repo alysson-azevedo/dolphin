@@ -243,6 +243,24 @@ public:
     void enableUrlNavigatorSelectionRequests();
     void clearFilterBar();
 
+    /**
+     * Displays virtual multi-folder AI search results in the main view along
+     * with an informational banner summarizing the results and a button to
+     * return to the normal folder listing.
+     */
+    void showAiSearchResults(const QString &querySummary, const QList<QUrl> &urls);
+
+    /**
+     * Clears active AI search results, hides the banner, reloads the normal
+     * directory listing, and emits aiSearchResultsCleared().
+     */
+    void clearAiSearchResults();
+
+    /**
+     * @return True if virtual AI search results are currently active.
+     */
+    bool isShowingAiSearchResults() const;
+
 public Q_SLOTS:
     /**
      * Sets the view mode and stores it, replacing the view when the mode needs another class.
@@ -325,6 +343,12 @@ Q_SIGNALS:
      * Is emitted if a new tab should be opened for the URL \a url and set as active.
      */
     void activeTabRequested(const QUrl &url);
+
+    /**
+     * Is emitted when active AI search results are cleared (either via
+     * clearAiSearchResults(), navigating to a new URL, or reloading).
+     */
+    void aiSearchResultsCleared();
 
 private Q_SLOTS:
     /**
@@ -524,6 +548,12 @@ private:
      */
     bool isTopMostExistingParentFolderWritable(QUrl url);
 
+    /**
+     * Hides the AI search banner and emits aiSearchResultsCleared() if AI
+     * search results were active, without triggering a reload.
+     */
+    void resetAiSearchState();
+
 protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 
@@ -559,6 +589,9 @@ private:
     QAction *m_openInArchiveViewer = nullptr;
 
     KMessageWidget *m_messageWidget;
+    KMessageWidget *m_aiSearchBanner;
+    QAction *m_clearAiSearchAction;
+    bool m_isShowingAiSearchResults;
 
     /// A bar shown at the top of the view to signify that selection mode is currently active.
     SelectionMode::TopBar *m_selectionModeTopBar;
