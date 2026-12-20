@@ -65,6 +65,19 @@ public:
     void refreshDirectory(const QUrl &url);
 
     /**
+     * Replaces the model's items with a custom list of items rooted at \a baseUrl
+     * (for example, virtual multi-folder AI search results). Stops background
+     * directory listing so directory updates do not overwrite the custom items.
+     */
+    void loadCustomItems(const QUrl &baseUrl, const KFileItemList &items);
+
+    /**
+     * @return True if the model is currently showing custom items loaded via
+     *         loadCustomItems().
+     */
+    bool isShowingCustomItems() const;
+
+    /**
      * @return Parent directory of the items that are shown. In case
      *         if a directory tree is shown, KFileItemModel::dir() returns
      *         the root-parent of all items.
@@ -607,6 +620,9 @@ private:
     // URLs that must be expanded. The expanding is initially triggered in setExpanded()
     // and done step after step in slotCompleted().
     QSet<QUrl> m_urlsToExpand;
+
+    bool m_isShowingCustomItems = false;
+    QUrl m_customItemsBaseUrl;
 
     friend class KFileItemModelRolesUpdater; // Accesses emitSortProgress() method
     friend class KFileItemModelTest; // For unit testing

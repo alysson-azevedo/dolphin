@@ -351,16 +351,36 @@ KFileItemModel::KFileItemModel(QObject *parent)
         m_dirLister->setMainWindow(parentWidget->window());
     }
 
-    connect(m_dirLister, &KCoreDirLister::started, this, &KFileItemModel::directoryLoadingStarted);
+    connect(m_dirLister, &KCoreDirLister::started, this, [this]() {
+        if (!m_isShowingCustomItems) {
+            Q_EMIT directoryLoadingStarted();
+        }
+    });
     connect(m_dirLister, &KCoreDirLister::canceled, this, &KFileItemModel::slotCanceled);
     connect(m_dirLister, &KCoreDirLister::itemsAdded, this, &KFileItemModel::slotItemsAdded);
     connect(m_dirLister, &KCoreDirLister::itemsDeleted, this, &KFileItemModel::slotItemsDeleted);
     connect(m_dirLister, &KCoreDirLister::refreshItems, this, &KFileItemModel::slotRefreshItems);
-    connect(m_dirLister, &KCoreDirLister::clear, this, &KFileItemModel::slotClear);
-    connect(m_dirLister, &KCoreDirLister::infoMessage, this, &KFileItemModel::infoMessage);
+    connect(m_dirLister, &KCoreDirLister::clear, this, [this]() {
+        if (!m_isShowingCustomItems) {
+            slotClear();
+        }
+    });
+    connect(m_dirLister, &KCoreDirLister::infoMessage, this, [this](const QString &msg) {
+        if (!m_isShowingCustomItems) {
+            Q_EMIT infoMessage(msg);
+        }
+    });
     connect(m_dirLister, &KCoreDirLister::jobError, this, &KFileItemModel::slotListerError);
-    connect(m_dirLister, &KCoreDirLister::percent, this, &KFileItemModel::directoryLoadingProgress);
-    connect(m_dirLister, &KCoreDirLister::redirection, this, &KFileItemModel::directoryRedirection);
+    connect(m_dirLister, &KCoreDirLister::percent, this, [this](int percent) {
+        if (!m_isShowingCustomItems) {
+            Q_EMIT directoryLoadingProgress(percent);
+        }
+    });
+    connect(m_dirLister, &KCoreDirLister::redirection, this, [this](const QUrl &oldUrl, const QUrl &newUrl) {
+        if (!m_isShowingCustomItems) {
+            Q_EMIT directoryRedirection(oldUrl, newUrl);
+        }
+    });
     connect(m_dirLister, &KCoreDirLister::listingDirCompleted, this, &KFileItemModel::slotCompleted);
 
     // Apply default roles that should be determined
@@ -404,11 +424,27 @@ KFileItemModel::~KFileItemModel()
 
 void KFileItemModel::loadDirectory(const QUrl &url)
 {
+    const bool wasShowingCustomItems = m_isShowingCustomItems;
+    m_isShowingCustomItems = false;
+    m_customItemsBaseUrl.clear();
+
+    if (wasShowingCustomItems) {
+        slotClear();
+    }
+
     m_dirLister->openUrl(url);
 }
 
 void KFileItemModel::refreshDirectory(const QUrl &url)
 {
+    const bool wasShowingCustomItems = m_isShowingCustomItems;
+    m_isShowingCustomItems = false;
+    m_customItemsBaseUrl.clear();
+
+    if (wasShowingCustomItems) {
+        slotClear();
+    }
+
     // Refresh all expanded directories first (Bug 295300)
     QHashIterator<QUrl, QUrl> expandedDirs(m_expandedDirs);
     while (expandedDirs.hasNext()) {
@@ -421,8 +457,76 @@ void KFileItemModel::refreshDirectory(const QUrl &url)
     Q_EMIT directoryRefreshing();
 }
 
+void KFileItemModel::loadCustomItems(const QUrl &baseUrl, const KFileItemList &items)
+{
+    m_isShowingCustomItems = true;
+    m_customItemsBaseUrl = baseUrl;
+
+    m_dirLister->stop();
+    slotClear();
+    m_urlsToExpand.clear();
+
+    Q_EMIT directoryLoadingStarted();
+
+    KFileItemList validItems;
+    validItems.reserve(items.count());
+    QSet<QUrl> seenUrls;
+    seenUrls.reserve(items.count());
+    for (const KFileItem &item : items) {
+        if (item.isNull() || !item.url().isValid()) {
+            continue;
+        }
+        const QUrl itemUrl = item.url();
+        if (seenUrls.contains(itemUrl)) {
+            continue;
+        }
+        seenUrls.insert(itemUrl);
+        validItems.append(item);
+    }
+
+    if (!validItems.isEmpty()) {
+        if (m_sortRole == TypeRole || typeForRole(rawGroupRole()) == TypeRole) {
+            determineMimeTypes(validItems, 200);
+        }
+
+        QList<ItemData *> itemDataList;
+        itemDataList.reserve(validItems.count());
+        for (const KFileItem &item : std::as_const(validItems)) {
+            ItemData *itemData = new ItemData();
+            itemData->item = item;
+            itemData->parent = nullptr;
+            itemDataList.append(itemData);
+        }
+
+        if (!m_filter.hasSetFilters()) {
+            insertItems(itemDataList);
+        } else {
+            QList<ItemData *> itemsToInsert;
+            itemsToInsert.reserve(itemDataList.count());
+            for (ItemData *itemData : std::as_const(itemDataList)) {
+                if (m_filter.matches(itemData->item)) {
+                    itemsToInsert.append(itemData);
+                } else {
+                    m_filteredItems.insert(itemData->item, itemData);
+                }
+            }
+            insertItems(itemsToInsert);
+        }
+    }
+
+    Q_EMIT directoryLoadingCompleted();
+}
+
+bool KFileItemModel::isShowingCustomItems() const
+{
+    return m_isShowingCustomItems;
+}
+
 QUrl KFileItemModel::directory() const
 {
+    if (m_isShowingCustomItems && m_customItemsBaseUrl.isValid()) {
+        return m_customItemsBaseUrl;
+    }
     return m_dirLister->url();
 }
 
@@ -565,9 +669,11 @@ void KFileItemModel::setShowHiddenFiles(bool show)
 {
     m_dirLister->setShowHiddenFiles(show);
     setShowTrashMime(show || !GeneralSettings::hideXTrashFile());
-    m_dirLister->emitChanges();
-    if (show) {
-        dispatchPendingItemsToInsert();
+    if (!m_isShowingCustomItems) {
+        m_dirLister->emitChanges();
+        if (show) {
+            dispatchPendingItemsToInsert();
+        }
     }
 }
 
@@ -867,6 +973,13 @@ int KFileItemModel::index(const QUrl &url) const
 
 KFileItem KFileItemModel::rootItem() const
 {
+    if (m_isShowingCustomItems && m_customItemsBaseUrl.isValid()) {
+        const KFileItem listerRoot = m_dirLister->rootItem();
+        if (!listerRoot.isNull() && listerRoot.url().matches(m_customItemsBaseUrl, QUrl::StripTrailingSlash)) {
+            return listerRoot;
+        }
+        return KFileItem(m_customItemsBaseUrl);
+    }
     return m_dirLister->rootItem();
 }
 
@@ -1492,6 +1605,10 @@ void KFileItemModel::resortAllItems()
 
 void KFileItemModel::slotCompleted()
 {
+    if (m_isShowingCustomItems) {
+        return;
+    }
+
     m_maximumUpdateIntervalTimer->stop();
     dispatchPendingItemsToInsert();
 
@@ -1524,6 +1641,10 @@ void KFileItemModel::slotCompleted()
 
 void KFileItemModel::slotCanceled()
 {
+    if (m_isShowingCustomItems) {
+        return;
+    }
+
     m_maximumUpdateIntervalTimer->stop();
     dispatchPendingItemsToInsert();
 
@@ -1532,6 +1653,10 @@ void KFileItemModel::slotCanceled()
 
 void KFileItemModel::slotItemsAdded(const QUrl &directoryUrl, const KFileItemList &items)
 {
+    if (m_isShowingCustomItems) {
+        return;
+    }
+
     Q_ASSERT(!items.isEmpty());
 
     const QUrl parentUrl = m_expandedDirs.value(directoryUrl, directoryUrl.adjusted(QUrl::StripTrailingSlash));
@@ -1639,6 +1764,10 @@ int KFileItemModel::filterChildlessParents(KItemRangeList &removedItemRanges, co
 
 void KFileItemModel::slotItemsDeleted(const KFileItemList &items)
 {
+    if (m_isShowingCustomItems) {
+        return;
+    }
+
     dispatchPendingItemsToInsert();
 
     QVector<int> indexesToRemove;
@@ -1710,6 +1839,10 @@ void KFileItemModel::slotItemsDeleted(const KFileItemList &items)
 
 void KFileItemModel::slotRefreshItems(const QList<std::pair<KFileItem, KFileItem>> &items)
 {
+    if (m_isShowingCustomItems) {
+        return;
+    }
+
     Q_ASSERT(!items.isEmpty());
 #ifdef KFILEITEMMODEL_DEBUG
     qCDebug(DolphinDebug) << "Refreshing" << items.count() << "items";
@@ -3413,6 +3546,10 @@ bool KFileItemModel::isConsistent() const
 
 void KFileItemModel::slotListerError(KIO::Job *job)
 {
+    if (m_isShowingCustomItems) {
+        return;
+    }
+
     const int jobError = job->error();
     if (jobError == KIO::ERR_IS_FILE) {
         if (auto *listJob = qobject_cast<KIO::ListJob *>(job)) {
