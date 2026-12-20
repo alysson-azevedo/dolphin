@@ -284,6 +284,9 @@ AiAgentInvocation AgyAgentAdapter::buildInvocation(const AiSearchRequest &reques
         QStringLiteral("--json-schema"),
         aiSearchResultJsonSchema(),
     };
+    if (!request.contactSheetsDir.isEmpty()) {
+        invocation.arguments << QStringLiteral("--add-dir") << request.contactSheetsDir;
+    }
     if (!request.sessionId.isEmpty()) {
         invocation.arguments << QStringLiteral("--resume") << request.sessionId;
     }
@@ -348,10 +351,14 @@ std::optional<AiStreamEvent> AgyAgentAdapter::parseStreamLine(const QByteArray &
 
         if ((stepType == QLatin1String("tool") || stepType == QLatin1String("subagent")) && state == QLatin1String("ACTIVE")) {
             const QString toolName = step.value(QLatin1String("tool_name")).toString();
+            const QString detail = !step.value(QLatin1String("tool_summary")).toString().isEmpty()
+                ? step.value(QLatin1String("tool_summary")).toString()
+                : (!step.value(QLatin1String("title")).toString().isEmpty() ? step.value(QLatin1String("title")).toString()
+                                                                            : step.value(QLatin1String("summary")).toString());
             if (!toolName.isEmpty()) {
                 AiStreamEvent event;
                 event.type = AiStreamEvent::Type::Progress;
-                event.text = QStringLiteral("Using tool: %1").arg(toolName);
+                event.text = detail.isEmpty() ? QStringLiteral("Using tool: %1").arg(toolName) : QStringLiteral("Using tool: %1 (%2)").arg(toolName, detail);
                 event.sessionId = conversationId;
                 return event;
             }
@@ -487,6 +494,9 @@ AiAgentInvocation ClaudeAgentAdapter::buildInvocation(const AiSearchRequest &req
         QStringLiteral("--json-schema"),
         aiSearchResultJsonSchema(),
     };
+    if (!request.contactSheetsDir.isEmpty()) {
+        invocation.arguments << QStringLiteral("--add-dir") << request.contactSheetsDir;
+    }
     if (!request.sessionId.isEmpty()) {
         invocation.arguments << QStringLiteral("--resume") << request.sessionId;
     }
@@ -546,8 +556,11 @@ AiAgentInvocation CodexAgentAdapter::buildInvocation(const AiSearchRequest &requ
         QStringLiteral("--sandbox"),
         QStringLiteral("read-only"),
         QStringLiteral("--skip-git-repo-check"),
-        buildAiSearchPrompt(request, true),
     };
+    if (!request.contactSheetsDir.isEmpty()) {
+        invocation.arguments << QStringLiteral("--add-dir") << request.contactSheetsDir;
+    }
+    invocation.arguments << buildAiSearchPrompt(request, true);
     return invocation;
 }
 

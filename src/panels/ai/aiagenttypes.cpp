@@ -280,6 +280,9 @@ QString buildAiSearchPrompt(const AiSearchRequest &request, bool includeHistory)
     lines << QStringLiteral(
         "STRICT READ-ONLY MODE: Do NOT create, edit, move, copy, rename, or delete any files or directories, and do NOT run any command that modifies the "
         "filesystem.");
+    lines << QStringLiteral(
+        "EFFICIENCY RULES: Be fast and lightweight. Do NOT call run_workflow, do NOT spawn parallel subagents or batch-scan dozens of full-resolution "
+        "images one-by-one. Check filenames, folder names, and metadata first, and inspect images efficiently.");
     lines << QString();
 
     if (!request.workingDirectory.isEmpty()) {
@@ -298,6 +301,35 @@ QString buildAiSearchPrompt(const AiSearchRequest &request, bool includeHistory)
         for (const QString &selected : request.selectedFiles) {
             lines << QStringLiteral("  - %1").arg(selected);
         }
+    }
+
+    if (!request.contactSheetFiles.isEmpty()) {
+        lines << QString();
+        lines << QStringLiteral(
+            "Pre-generated photo contact sheets (READ-ONLY helper in temporary directory; do NOT return paths from this temporary directory):");
+        if (request.totalImageCount > request.contactSheetImageCount) {
+            lines << QStringLiteral("  - Indexed %1 of %2 images into %3 labeled 5x5 thumbnail sheets (25 photos per sheet).")
+                         .arg(request.contactSheetImageCount)
+                         .arg(request.totalImageCount)
+                         .arg(request.contactSheetFiles.size());
+        } else {
+            lines << QStringLiteral("  - Indexed %1 images into %2 labeled 5x5 thumbnail sheets (25 photos per sheet).")
+                         .arg(request.contactSheetImageCount)
+                         .arg(request.contactSheetFiles.size());
+        }
+        if (!request.contactSheetManifestFile.isEmpty()) {
+            lines << QStringLiteral("  - Tile-ID to original path manifest (TSV: #001<TAB>relative_path): %1").arg(request.contactSheetManifestFile);
+        }
+        lines << QStringLiteral("  - Contact sheet files:");
+        for (const QString &sheetFile : request.contactSheetFiles) {
+            lines << QStringLiteral("    * %1").arg(sheetFile);
+        }
+        lines << QStringLiteral(
+            "  - For visual image searches (e.g., finding cats, people, places, food, objects): inspect the contact sheet images directly instead of "
+            "opening individual full-resolution photos, read the manifest to map matching tile IDs (#001, #002, ...) to their original paths inside the "
+            "active directory, and only open an original photo if a specific tile is ambiguous. Never invoke run_workflow or spawn subagents.");
+        lines << QStringLiteral(
+            "  - For non-visual queries (code, documents, filenames, dates), you may ignore the contact sheets and inspect the active directory directly.");
     }
 
     if (includeHistory && !request.conversationHistory.isEmpty()) {

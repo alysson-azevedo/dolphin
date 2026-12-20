@@ -7,6 +7,7 @@
 #include "aipanel.h"
 
 #include "aiagentsettingsdialog.h"
+#include "aipaneldebug.h"
 #include "dolphin_aipanelsettings.h"
 
 #include <KColorScheme>
@@ -857,6 +858,7 @@ void AiPanel::onHistoryAnchorClicked(const QUrl &link)
         }
     }
 
+    qCInfo(DolphinAiDebug) << "Applying" << urls.size() << "AI search results to Dolphin view for" << entry.baseUrl.toLocalFile();
     Q_EMIT searchResultsReady(entry.baseUrl, entry.summary, urls);
 }
 

@@ -34,6 +34,13 @@ struct AiSearchRequest {
     QStringList selectedFiles;
     QString sessionId;
     QList<AiConversationTurn> conversationHistory;
+
+    // Optional pre-generated photo contact sheets (stored outside workingDirectory, e.g. /tmp)
+    QString contactSheetsDir;
+    QStringList contactSheetFiles;
+    QString contactSheetManifestFile;
+    int contactSheetImageCount = 0;
+    int totalImageCount = 0;
 };
 
 /**
