@@ -275,24 +275,165 @@ AiAgentInvocation AgyAgentAdapter::buildInvocation(const AiSearchRequest &reques
     AiAgentInvocation invocation;
     invocation.program = programForInvocation();
     invocation.arguments = {
-        QStringLiteral("--print"),
         QStringLiteral("--output-format"),
         QStringLiteral("stream-json"),
         QStringLiteral("--mode"),
         QStringLiteral("plan"),
+        QStringLiteral("--sandbox"),
+        QStringLiteral("--dangerously-skip-permissions"),
         QStringLiteral("--json-schema"),
         aiSearchResultJsonSchema(),
     };
     if (!request.sessionId.isEmpty()) {
         invocation.arguments << QStringLiteral("--resume") << request.sessionId;
     }
-    invocation.arguments << buildAiSearchPrompt(request, request.sessionId.isEmpty());
+    invocation.arguments << QStringLiteral("--print=%1").arg(buildAiSearchPrompt(request, request.sessionId.isEmpty()));
     return invocation;
 }
 
 std::optional<AiStreamEvent> AgyAgentAdapter::parseStreamLine(const QByteArray &line) const
 {
-    return parseClaudeStyleStreamLine(line);
+    const QByteArray trimmed = line.trimmed();
+    if (trimmed.isEmpty()) {
+        return std::nullopt;
+    }
+
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        AiStreamEvent event;
+        event.type = AiStreamEvent::Type::Progress;
+        event.text = QString::fromUtf8(trimmed);
+        return event;
+    }
+
+    const QJsonObject obj = doc.object();
+    if (!obj.contains(QLatin1String("event"))) {
+        return parseClaudeStyleStreamLine(trimmed);
+    }
+
+    const QString eventType = obj.value(QLatin1String("event")).toString();
+    QString conversationId = obj.value(QLatin1String("conversation_id")).toString();
+
+    if (eventType == QLatin1String("init")) {
+        if (!conversationId.isEmpty()) {
+            AiStreamEvent event;
+            event.type = AiStreamEvent::Type::SessionId;
+            event.sessionId = conversationId;
+            return event;
+        }
+        return std::nullopt;
+    }
+
+    if (eventType == QLatin1String("step_update")) {
+        const QJsonObject step = obj.value(QLatin1String("step_update")).toObject();
+        if (conversationId.isEmpty()) {
+            conversationId = step.value(QLatin1String("conversation_id")).toString();
+        }
+        const QString stepType = step.value(QLatin1String("step_type")).toString();
+        const QString state = step.value(QLatin1String("state")).toString();
+
+        if (stepType == QLatin1String("agent_response")) {
+            const QString delta = step.value(QLatin1String("text_delta")).toString();
+            if (!delta.isEmpty()) {
+                AiStreamEvent event;
+                event.type = AiStreamEvent::Type::PartialText;
+                event.text = delta;
+                event.sessionId = conversationId;
+                event.hasStructuredResult = textLooksLikeStructuredJson(delta);
+                return event;
+            }
+            return std::nullopt;
+        }
+
+        if ((stepType == QLatin1String("tool") || stepType == QLatin1String("subagent")) && state == QLatin1String("ACTIVE")) {
+            const QString toolName = step.value(QLatin1String("tool_name")).toString();
+            if (!toolName.isEmpty()) {
+                AiStreamEvent event;
+                event.type = AiStreamEvent::Type::Progress;
+                event.text = QStringLiteral("Using tool: %1").arg(toolName);
+                event.sessionId = conversationId;
+                return event;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    if (eventType == QLatin1String("result")) {
+        const QJsonObject resultObj = obj.value(QLatin1String("result")).toObject();
+        if (conversationId.isEmpty()) {
+            conversationId = resultObj.value(QLatin1String("conversation_id")).toString();
+        }
+        const QString status = resultObj.value(QLatin1String("status")).toString().toUpper();
+        if (status == QLatin1String("ERROR") || status == QLatin1String("FAILED")) {
+            AiStreamEvent event;
+            event.type = AiStreamEvent::Type::Error;
+            event.sessionId = conversationId;
+            event.text = resultObj.value(QLatin1String("error")).toString();
+            if (event.text.isEmpty()) {
+                event.text = resultObj.value(QLatin1String("message")).toString();
+            }
+            if (event.text.isEmpty()) {
+                event.text = resultObj.value(QLatin1String("response")).toString();
+            }
+            return event;
+        }
+
+        if (resultObj.value(QLatin1String("structured_output")).isObject()) {
+            AiStreamEvent event;
+            event.type = AiStreamEvent::Type::FinalResult;
+            event.sessionId = conversationId;
+            event.text = QString::fromUtf8(QJsonDocument(resultObj.value(QLatin1String("structured_output")).toObject()).toJson(QJsonDocument::Compact));
+            event.hasStructuredResult = true;
+            return event;
+        }
+
+        const QString responseText = resultObj.value(QLatin1String("response")).toString();
+        if (!responseText.isEmpty()) {
+            AiStreamEvent event;
+            event.type = AiStreamEvent::Type::FinalResult;
+            event.sessionId = conversationId;
+            event.text = responseText;
+            event.hasStructuredResult = textLooksLikeStructuredJson(responseText);
+            return event;
+        }
+
+        const QJsonArray deniedActions = resultObj.value(QLatin1String("denied_actions")).toArray();
+        if (!deniedActions.isEmpty()) {
+            AiStreamEvent event;
+            event.type = AiStreamEvent::Type::Error;
+            event.sessionId = conversationId;
+            event.text = QStringLiteral("AI agent could not run required inspection tools because permissions were denied in headless mode.");
+            return event;
+        }
+
+        return std::nullopt;
+    }
+
+    if (eventType == QLatin1String("error")) {
+        AiStreamEvent event;
+        event.type = AiStreamEvent::Type::Error;
+        event.sessionId = conversationId;
+        if (obj.value(QLatin1String("error")).isObject()) {
+            event.text = obj.value(QLatin1String("error")).toObject().value(QLatin1String("message")).toString();
+        } else {
+            event.text = obj.value(QLatin1String("message")).toString();
+            if (event.text.isEmpty()) {
+                event.text = obj.value(QLatin1String("error")).toString();
+            }
+        }
+        return event;
+    }
+
+    if (!conversationId.isEmpty()) {
+        AiStreamEvent event;
+        event.type = AiStreamEvent::Type::SessionId;
+        event.sessionId = conversationId;
+        return event;
+    }
+
+    return std::nullopt;
 }
 
 // --- ClaudeAgentAdapter ---
@@ -404,6 +545,7 @@ AiAgentInvocation CodexAgentAdapter::buildInvocation(const AiSearchRequest &requ
         QStringLiteral("--json"),
         QStringLiteral("--sandbox"),
         QStringLiteral("read-only"),
+        QStringLiteral("--skip-git-repo-check"),
         buildAiSearchPrompt(request, true),
     };
     return invocation;
